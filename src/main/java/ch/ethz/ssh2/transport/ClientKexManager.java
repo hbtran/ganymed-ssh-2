@@ -14,6 +14,7 @@ import ch.ethz.ssh2.crypto.cipher.BlockCipher;
 import ch.ethz.ssh2.crypto.cipher.BlockCipherFactory;
 import ch.ethz.ssh2.crypto.dh.DhExchange;
 import ch.ethz.ssh2.crypto.dh.DhGroupExchange;
+import ch.ethz.ssh2.crypto.dh.EcdhExchange;
 import ch.ethz.ssh2.crypto.digest.MAC;
 import ch.ethz.ssh2.packets.PacketKexDHInit;
 import ch.ethz.ssh2.packets.PacketKexDHReply;
@@ -22,11 +23,16 @@ import ch.ethz.ssh2.packets.PacketKexDhGexInit;
 import ch.ethz.ssh2.packets.PacketKexDhGexReply;
 import ch.ethz.ssh2.packets.PacketKexDhGexRequest;
 import ch.ethz.ssh2.packets.PacketKexDhGexRequestOld;
+import ch.ethz.ssh2.packets.PacketKexEcdhInit;
+import ch.ethz.ssh2.packets.PacketKexEcdhReply;
 import ch.ethz.ssh2.packets.PacketKexInit;
 import ch.ethz.ssh2.packets.Packets;
 import ch.ethz.ssh2.signature.DSAPublicKey;
 import ch.ethz.ssh2.signature.DSASHA1Verify;
 import ch.ethz.ssh2.signature.DSASignature;
+import ch.ethz.ssh2.signature.ECDSAVerify;
+import ch.ethz.ssh2.signature.ECPublicKey;
+import ch.ethz.ssh2.signature.ECSignature;
 import ch.ethz.ssh2.signature.RSAPublicKey;
 import ch.ethz.ssh2.signature.RSASHA1Verify;
 import ch.ethz.ssh2.signature.RSASignature;
@@ -36,17 +42,17 @@ public class ClientKexManager extends KexManager
 	ServerHostKeyVerifier verifier;
 	final String hostname;
 	final int port;
-	
+
 	public ClientKexManager(TransportManager tm, ClientServerHello csh, CryptoWishList initialCwl, String hostname, int port,
 			ServerHostKeyVerifier keyVerifier, SecureRandom rnd)
 	{
 		super(tm, csh, initialCwl, rnd);
-		
+
 		this.hostname = hostname;
 		this.port = port;
 		this.verifier = keyVerifier;
 	}
-	
+
 	protected boolean verifySignature(byte[] sig, byte[] hostkey) throws IOException
 	{
 		if (kxs.np.server_host_key_algo.equals("ssh-rsa"))
@@ -69,10 +75,20 @@ public class ClientKexManager extends KexManager
 			return DSASHA1Verify.verifySignature(kxs.H, ds, dpk);
 		}
 
+		if (ECDSAVerify.isEcdsaKeyType(kxs.np.server_host_key_algo))
+		{
+			ECSignature es = ECDSAVerify.decodeSSHECDSASignature(sig);
+			ECPublicKey epk = ECDSAVerify.decodeSSHECDSAPublicKey(hostkey);
+
+			log.debug("Verifying " + kxs.np.server_host_key_algo + " signature");
+
+			return ECDSAVerify.verifySignature(kxs.H, es, epk);
+		}
+
 		throw new IOException("Unknown server host key algorithm '" + kxs.np.server_host_key_algo + "'");
 	}
 
-	
+
 	public synchronized void handleMessage(byte[] msg, int msglen) throws IOException
 	{
 		PacketKexInit kip;
@@ -175,6 +191,12 @@ public class ClientKexManager extends KexManager
 			if (kxs.np.kex_algo.equals("diffie-hellman-group18-sha512"))
 			{
 				sendKexDhInit("SHA2-512", 18);
+				return;
+			}
+
+			if (EcdhExchange.isEcdhKexAlgorithm(kxs.np.kex_algo))
+			{
+				sendKexEcdhInit(kxs.np.kex_algo);
 				return;
 			}
 
@@ -351,6 +373,50 @@ public class ClientKexManager extends KexManager
 			}
 		}
 
+		if (EcdhExchange.isEcdhKexAlgorithm(kxs.np.kex_algo))
+		{
+			if (kxs.state == 1)
+			{
+				PacketKexEcdhReply ecdhReply = new PacketKexEcdhReply(msg, 0, msglen);
+
+				kxs.remote_hostkey = ecdhReply.getHostKey();
+
+				if (verifier != null)
+				{
+					boolean vres = false;
+
+					try
+					{
+						vres = verifier.verifyServerHostKey(hostname, port, kxs.np.server_host_key_algo, kxs.remote_hostkey);
+					}
+					catch (Exception e)
+					{
+						throw new IOException(
+								"The server hostkey was not accepted by the verifier callback.", e);
+					}
+
+					if (vres == false)
+						throw new IOException("The server hostkey was not accepted by the verifier callback");
+				}
+
+				kxs.ecdhx.setServerPublicKey(ecdhReply.getQS());
+
+				kxs.H = kxs.ecdhx.calculateH(csh.getClientString(), csh.getServerString(),
+						kxs.localKEX.getPayload(), kxs.remoteKEX.getPayload(), ecdhReply.getHostKey());
+
+				boolean res = verifySignature(ecdhReply.getSignature(), kxs.remote_hostkey);
+
+				if (res == false)
+					throw new IOException("Hostkey signature sent by remote is wrong!");
+
+				kxs.K = kxs.ecdhx.getK();
+
+				finishKex(true);
+				kxs.state = -1;
+				return;
+			}
+		}
+
 		throw new IllegalStateException("Unkown KEX method! (" + kxs.np.kex_algo + ")");
 	}
 
@@ -358,6 +424,14 @@ public class ClientKexManager extends KexManager
 		kxs.dhx = new DhExchange(hash);
 		kxs.dhx.clientInit(group, rnd);
 		PacketKexDHInit kp = new PacketKexDHInit(kxs.dhx.getE());
+		tm.sendKexMessage(kp.getPayload());
+		kxs.state = 1;
+	}
+
+	private void sendKexEcdhInit(String kexAlgo) throws IOException {
+		kxs.ecdhx = new EcdhExchange(kexAlgo);
+		byte[] qC = kxs.ecdhx.clientInit(rnd);
+		PacketKexEcdhInit kp = new PacketKexEcdhInit(qC);
 		tm.sendKexMessage(kp.getPayload());
 		kxs.state = 1;
 	}

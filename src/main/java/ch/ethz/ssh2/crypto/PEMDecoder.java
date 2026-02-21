@@ -8,6 +8,8 @@ import java.io.BufferedReader;
 import java.io.CharArrayReader;
 import java.io.IOException;
 import java.math.BigInteger;
+import java.security.spec.ECParameterSpec;
+import java.security.spec.ECPoint;
 
 import ch.ethz.ssh2.crypto.cipher.AES;
 import ch.ethz.ssh2.crypto.cipher.BlockCipher;
@@ -16,6 +18,8 @@ import ch.ethz.ssh2.crypto.cipher.DES;
 import ch.ethz.ssh2.crypto.cipher.DESede;
 import ch.ethz.ssh2.crypto.digest.MD5;
 import ch.ethz.ssh2.signature.DSAPrivateKey;
+import ch.ethz.ssh2.signature.ECDSAVerify;
+import ch.ethz.ssh2.signature.ECPrivateKey;
 import ch.ethz.ssh2.signature.RSAPrivateKey;
 import ch.ethz.ssh2.util.StringEncoder;
 
@@ -29,6 +33,7 @@ public class PEMDecoder
 {
 	private static final int PEM_RSA_PRIVATE_KEY = 1;
 	private static final int PEM_DSA_PRIVATE_KEY = 2;
+	private static final int PEM_EC_PRIVATE_KEY = 3;
 
 	private static int hexToInt(char c)
 	{
@@ -153,6 +158,13 @@ public class PEMDecoder
 			{
 				endLine = "-----END RSA PRIVATE KEY-----";
 				ps.pemType = PEM_RSA_PRIVATE_KEY;
+				break;
+			}
+
+			if (line.startsWith("-----BEGIN EC PRIVATE KEY-----"))
+			{
+				endLine = "-----END EC PRIVATE KEY-----";
+				ps.pemType = PEM_EC_PRIVATE_KEY;
 				break;
 			}
 		}
@@ -379,7 +391,94 @@ public class PEMDecoder
 			return new RSAPrivateKey(d, e, n);
 		}
 
+		if (ps.pemType == PEM_EC_PRIVATE_KEY)
+		{
+			return decodeECPrivateKey(ps.data);
+		}
+
 		throw new IOException("PEM problem: it is of unknown type");
+	}
+
+	/**
+	 * Decodes an EC private key from SEC1/RFC 5915 DER format:
+	 * ECPrivateKey ::= SEQUENCE {
+	 *   version        INTEGER { ecPrivkeyVer1(1) } (ecPrivkeyVer1),
+	 *   privateKey     OCTET STRING,
+	 *   parameters [0] ECParameters {{ NamedCurve }} OPTIONAL,
+	 *   publicKey  [1] BIT STRING OPTIONAL
+	 * }
+	 */
+	private static ECPrivateKey decodeECPrivateKey(byte[] data) throws IOException
+	{
+		SimpleDERReader dr = new SimpleDERReader(data);
+
+		byte[] seq = dr.readSequenceAsByteArray();
+
+		if (dr.available() != 0)
+			throw new IOException("Padding in EC PRIVATE KEY DER stream.");
+
+		dr.resetInput(seq);
+
+		BigInteger version = dr.readInt();
+
+		if (version.compareTo(BigInteger.ONE) != 0)
+			throw new IOException("Wrong version (" + version + ") in EC PRIVATE KEY DER stream.");
+
+		/* Read the private key octet string */
+		byte[] privateKeyBytes = dr.readOctetString();
+		BigInteger s = new BigInteger(1, privateKeyBytes);
+
+		/* Read optional tagged fields to find the curve OID */
+		String curveName = null;
+
+		while (dr.available() > 0)
+		{
+			int tag = dr.peekTag();
+
+			if (tag == 0xa0) /* [0] EXPLICIT: ECParameters (curve OID) */
+			{
+				byte[] paramsData = dr.readTaggedExplicitAsByteArray(0xa0);
+				SimpleDERReader paramsDr = new SimpleDERReader(paramsData);
+				byte[] oidBytes = paramsDr.readOID();
+				curveName = oidToEcCurveName(oidBytes);
+			}
+			else if (tag == 0xa1) /* [1] EXPLICIT: publicKey BIT STRING */
+			{
+				dr.skipTaggedExplicit(0xa1);
+			}
+			else
+			{
+				break;
+			}
+		}
+
+		if (curveName == null)
+			throw new IOException("EC PRIVATE KEY DER: no curve OID found in parameters");
+
+		ECParameterSpec params = ECDSAVerify.getParameterSpec(curveName);
+		return new ECPrivateKey(curveName, s, params);
+	}
+
+	/**
+	 * Maps a DER-encoded EC curve OID to the SSH curve name.
+	 */
+	private static String oidToEcCurveName(byte[] oid) throws IOException
+	{
+		/* secp256r1 / nistp256: 1.2.840.10045.3.1.7 */
+		byte[] nistp256Oid = { 0x2a, (byte) 0x86, 0x48, (byte) 0xce, 0x3d, 0x03, 0x01, 0x07 };
+		/* secp384r1 / nistp384: 1.3.132.0.34 */
+		byte[] nistp384Oid = { 0x2b, (byte) 0x81, 0x04, 0x00, 0x22 };
+		/* secp521r1 / nistp521: 1.3.132.0.35 */
+		byte[] nistp521Oid = { 0x2b, (byte) 0x81, 0x04, 0x00, 0x23 };
+
+		if (java.util.Arrays.equals(oid, nistp256Oid))
+			return "nistp256";
+		if (java.util.Arrays.equals(oid, nistp384Oid))
+			return "nistp384";
+		if (java.util.Arrays.equals(oid, nistp521Oid))
+			return "nistp521";
+
+		throw new IOException("Unknown EC curve OID");
 	}
 
 }

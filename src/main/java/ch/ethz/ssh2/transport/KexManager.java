@@ -294,22 +294,31 @@ public abstract class KexManager implements MessageHandler
 
 	public static final String[] getDefaultServerHostkeyAlgorithmList()
 	{
-		return new String[] { "ssh-rsa", "ssh-dss" };
+		return new String[] {
+			"ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521",
+			"ssh-rsa", "ssh-dss"
+		};
 	}
 
 	public static final void checkServerHostkeyAlgorithmsList(String[] algos)
 	{
 		for (int i = 0; i < algos.length; i++)
 		{
-			if (("ssh-rsa".equals(algos[i]) == false) && ("ssh-dss".equals(algos[i]) == false))
+			if (!"ssh-rsa".equals(algos[i]) && !"ssh-dss".equals(algos[i])
+					&& !"ecdsa-sha2-nistp256".equals(algos[i])
+					&& !"ecdsa-sha2-nistp384".equals(algos[i])
+					&& !"ecdsa-sha2-nistp521".equals(algos[i]))
 				throw new IllegalArgumentException("Unknown server host key algorithm '" + algos[i] + "'");
 		}
 	}
 
 	public static final String[] getDefaultClientKexAlgorithmList()
 	{
-		return new String[] { "diffie-hellman-group14-sha256", "diffie-hellman-group16-sha512", "diffie-hellman-group18-sha512", 
-	 		"diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1", "diffie-hellman-group-exchange-sha1" };
+		return new String[] {
+			"ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521",
+			"diffie-hellman-group14-sha256", "diffie-hellman-group16-sha512", "diffie-hellman-group18-sha512",
+			"diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1", "diffie-hellman-group-exchange-sha1"
+		};
 	}
 
 	public static final void checkClientKexAlgorithmList(String[] algos) {
@@ -324,6 +333,9 @@ public abstract class KexManager implements MessageHandler
 
 	public static final String[] getDefaultServerKexAlgorithmList()
 	{
-		return new String[] { "diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1" };
+		return new String[] {
+			"ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521",
+			"diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1"
+		};
 	}
 }

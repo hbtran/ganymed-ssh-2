@@ -143,14 +143,79 @@ public class SimpleDERReader
 	public byte[] readOctetString() throws IOException
 	{
 		int type = readByte() & 0xff;
-		
+
 		if (type != 0x04)
 			throw new IOException("Expected DER Octetstring, but found type " + type);
-		
+
 		int len = readLength();
 
 		if ((len < 0) || len > available())
 			throw new IOException("Illegal len in DER object (" + len  + ")");
+
+		return readBytes(len);
+	}
+
+	/**
+	 * Peek at the next tag byte without consuming it.
+	 */
+	public int peekTag() throws IOException
+	{
+		if (count <= 0)
+			throw new IOException("DER byte array: out of data");
+		return buffer[pos] & 0xff;
+	}
+
+	/**
+	 * Read an explicitly-tagged element (e.g., [0] EXPLICIT) with the given tag byte
+	 * and return its contents as a byte array.
+	 */
+	public byte[] readTaggedExplicitAsByteArray(int expectedTag) throws IOException
+	{
+		int type = readByte() & 0xff;
+
+		if (type != expectedTag)
+			throw new IOException("Expected DER tag 0x" + Integer.toHexString(expectedTag) + ", but found 0x" + Integer.toHexString(type));
+
+		int len = readLength();
+
+		if ((len < 0) || len > available())
+			throw new IOException("Illegal len in DER tagged object (" + len + ")");
+
+		return readBytes(len);
+	}
+
+	/**
+	 * Skip an explicitly-tagged element (e.g., [1] EXPLICIT) with the given tag byte.
+	 */
+	public void skipTaggedExplicit(int expectedTag) throws IOException
+	{
+		int type = readByte() & 0xff;
+
+		if (type != expectedTag)
+			throw new IOException("Expected DER tag 0x" + Integer.toHexString(expectedTag) + ", but found 0x" + Integer.toHexString(type));
+
+		int len = readLength();
+
+		if ((len < 0) || len > available())
+			throw new IOException("Illegal len in DER tagged object (" + len + ")");
+
+		readBytes(len);
+	}
+
+	/**
+	 * Read an OID (tag 0x06) and return the raw OID bytes (without tag and length).
+	 */
+	public byte[] readOID() throws IOException
+	{
+		int type = readByte() & 0xff;
+
+		if (type != 0x06)
+			throw new IOException("Expected DER OID (0x06), but found type 0x" + Integer.toHexString(type));
+
+		int len = readLength();
+
+		if ((len < 0) || len > available())
+			throw new IOException("Illegal len in DER OID (" + len + ")");
 
 		return readBytes(len);
 	}

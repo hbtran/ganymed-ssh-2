@@ -27,6 +27,8 @@ import ch.ethz.ssh2.crypto.digest.MD5;
 import ch.ethz.ssh2.crypto.digest.SHA1;
 import ch.ethz.ssh2.signature.DSAPublicKey;
 import ch.ethz.ssh2.signature.DSASHA1Verify;
+import ch.ethz.ssh2.signature.ECDSAVerify;
+import ch.ethz.ssh2.signature.ECPublicKey;
 import ch.ethz.ssh2.signature.RSAPublicKey;
 import ch.ethz.ssh2.signature.RSASHA1Verify;
 import ch.ethz.ssh2.util.StringEncoder;
@@ -120,6 +122,15 @@ public class KnownHosts
 			synchronized (publicKeys)
 			{
 				publicKeys.add(new KnownHostsEntry(hostnames, dpk));
+			}
+		}
+		else if (ECDSAVerify.isEcdsaKeyType(serverHostKeyAlgorithm))
+		{
+			ECPublicKey epk = ECDSAVerify.decodeSSHECDSAPublicKey(serverHostKey);
+
+			synchronized (publicKeys)
+			{
+				publicKeys.add(new KnownHostsEntry(hostnames, epk));
 			}
 		}
 		else
@@ -438,7 +449,8 @@ public class KnownHosts
 
 			if (arr.length >= 3)
 			{
-				if ((arr[1].compareTo("ssh-rsa") == 0) || (arr[1].compareTo("ssh-dss") == 0))
+				if ((arr[1].compareTo("ssh-rsa") == 0) || (arr[1].compareTo("ssh-dss") == 0)
+					|| ECDSAVerify.isEcdsaKeyType(arr[1]))
 				{
 					String[] hostnames = arr[0].split(",");
 
@@ -523,6 +535,24 @@ public class KnownHosts
 			}
 
 			if (savedDSAKey.getY().equals(remoteDSAKey.getY()) == false)
+			{
+				return false;
+			}
+
+			return true;
+		}
+
+		if ((key1 instanceof ECPublicKey) && (key2 instanceof ECPublicKey))
+		{
+			ECPublicKey savedECKey = (ECPublicKey) key1;
+			ECPublicKey remoteECKey = (ECPublicKey) key2;
+
+			if (!savedECKey.getCurveName().equals(remoteECKey.getCurveName()))
+			{
+				return false;
+			}
+
+			if (!savedECKey.getW().equals(remoteECKey.getW()))
 			{
 				return false;
 			}
@@ -618,6 +648,17 @@ public class KnownHosts
 			{
 				thisAlgo = "ssh-dss";
 			}
+			else if (key instanceof ECPublicKey)
+			{
+				try
+				{
+					thisAlgo = ECDSAVerify.getSshKeyType(((ECPublicKey) key).getCurveName());
+				}
+				catch (java.io.IOException e)
+				{
+					continue;
+				}
+			}
 			else
 			{
 				continue;
@@ -659,10 +700,16 @@ public class KnownHosts
 
 		if (preferredAlgo.equals("ssh-rsa"))
 		{
-			return new String[] { "ssh-rsa", "ssh-dss" };
+			return new String[] { "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-dss" };
 		}
 
-		return new String[] { "ssh-dss", "ssh-rsa" };
+		if (preferredAlgo.equals("ssh-dss"))
+		{
+			return new String[] { "ssh-dss", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa" };
+		}
+
+		/* ECDSA key: prefer ECDSA first, then RSA and DSA */
+		return new String[] { preferredAlgo, "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521", "ssh-rsa", "ssh-dss" };
 	}
 
 	/**
@@ -692,6 +739,10 @@ public class KnownHosts
 		else if ("ssh-dss".equals(serverHostKeyAlgorithm))
 		{
 			remoteKey = DSASHA1Verify.decodeSSHDSAPublicKey(serverHostKey);
+		}
+		else if (ECDSAVerify.isEcdsaKeyType(serverHostKeyAlgorithm))
+		{
+			remoteKey = ECDSAVerify.decodeSSHECDSAPublicKey(serverHostKey);
 		}
 		else
 		{
@@ -824,6 +875,9 @@ public class KnownHosts
 		{
 		}
 		else if ("ssh-dss".equals(keyType))
+		{
+		}
+		else if (ECDSAVerify.isEcdsaKeyType(keyType))
 		{
 		}
 		else
